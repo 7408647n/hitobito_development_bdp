@@ -34,33 +34,20 @@ Follow the prerequisites in section _[Windows preparation][windows_preparation]_
 
 ## Preparation
 
-First declare a instance name: (e.g. generic, pbs)
+Hitobito is always a combination of the general "core" plus the wagon extension(s) of a specific organization (e.g. `pbs`, `cevi`, `sac_cas`). The following clones everything needed into a directory of that organization name:
 
 ```bash
-read -p "Enter hitobito instance name: " INSTANCE_NAME
-```
+read -p "Enter hitobito instance name (e.g. pbs, bdp, or generic for the demo version): " INSTANCE
 
-Then you need to clone this repository:
-
-```bash
-git clone https://github.com/hitobito/development.git $INSTANCE_NAME && cd $INSTANCE_NAME
+git clone https://github.com/hitobito/development.git $INSTANCE && cd $INSTANCE
 git clone https://github.com/hitobito/hitobito.git
+git clone https://github.com/hitobito/hitobito_$INSTANCE.git
+
+# some wagons require another wagon in order to work
+for dep in $(grep -h add_dependency hitobito_$INSTANCE/*.gemspec | grep -oE 'hitobito_[a-z_]+'); do
+  git clone https://github.com/hitobito/$dep.git
+done
 ```
-
-Now you need to add at least one wagon project.
-
-If you want to run a generic demo instance of hitobito:
-```bash
-git clone https://github.com/hitobito/hitobito_generic.git
-```
-
-If instead you want to run a PBS instance:
-```bash
-git clone https://github.com/hitobito/hitobito_pbs.git
-git clone https://github.com/hitobito/hitobito_youth.git # pbs also requires the youth wagon
-```
-
-You can adapt the above commands as needed for the wagon(s) you want.
 
 The final structure should look something like this:
 
@@ -141,6 +128,16 @@ Those directories are mounted inside the containers. So every saved file is inst
 agent inside the containers, where it has the whole application available and a sandbox to work in.
 See [AI coding agents](./doc/ai-agents.md).
 
+### Running the tests
+
+`bin/hit test` asks which specs you want, core or a wagon, prepares a test database and the assets
+for them and drops you into a shell:
+
+```bash
+bin/hit test
+rspec spec/models/person_spec.rb
+```
+
 For advanced development, see the [development documentation](./doc/development.md).
 
 ## Windows preparation
@@ -220,14 +217,16 @@ Start the terminal within VSCode, by clicking the _Toggle panel_ button in the t
 
 ## Nextcloud
 
-Hitobito has official support for nextcloud. You can start a nextcloud instance ready and set up for OIDC authentication via hitobito as follows:
+Hitobito has official support for nextcloud. You can start a nextcloud instance ready and set up for authentication via hitobito as follows:
 ```bash
 docker compose -f docker-compose.yml -f nextcloud.yml up
 ```
 
-You can then access your local nextcloud instance at http://localhost.
-To test the hitobito Login part, you can then click on "Login with hitobito".
-Alternatively, to manage the local nextcloud, you can use the credentials `admin` / `hito42bito`.
+You can then access your local nextcloud instance at http://localhost. Two apps for logging in with hitobito are installed and configured:
+- [hitobitologin](https://github.com/cevi/nextcloud-hitobito-login) (button "Login with hitobito (hitobitologin)"): OAuth login which also syncs user information and maps hitobito roles and event participations to nextcloud groups. Every hitobito user with at least one role ends up in the nextcloud group `hitobito-members`.
+- [user_oidc](https://github.com/nextcloud/user_oidc) (button "Login with hitobito"): generic OpenID Connect login, using hitobito's `nextcloud` OIDC scope for group provisioning (requires the `groups.nextcloud` feature to be enabled in the wagon).
+
+Log in with any seeded hitobito user. Alternatively, to manage the local nextcloud, you can use the credentials `admin` / `hito42bito`.
 
 In case you get the following error:
 > Client-Autorisierung MKIM ist fehlgeschlagen: Unbekannter Client, keine Autorisierung mitgeliefert oder Autorisierungsmethode nicht unterstützt.

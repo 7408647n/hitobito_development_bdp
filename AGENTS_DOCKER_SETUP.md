@@ -6,13 +6,14 @@ you ever need to detect this from a script.
 
 ## IMPORTANT: Stop if a database dump is loaded
 
-**Before anything else, list `/seed/`. If it contains a `dump-in-*` file, stop.** A database dump
-has been loaded, and it may hold production data about real people. Do not query the database, do
-not run specs against it, do not read or summarise its contents, and do not work around this by
-loading a dump yourself. Tell the user which marker you found and stop there.
+**Before anything else, list `/seed/` if it exists. If it contains a `dump-in-*` file, stop.** A
+database dump has been loaded, and it may hold production data about real people. Do not query the
+database, do not run specs against it, do not read or summarise its contents, and do not work around
+this by loading a dump yourself. Tell the user which marker you found and stop there.
 
 This is not the same as the `done-*` files next to it — those only record that seeding has run, and
-are normal.
+are normal. `/seed/` is not mounted in the `bin/agent` container: `bin/agent` refuses to start while
+a dump is loaded, and `bin/load_database` refuses to run while an agent is running.
 
 ## Layout
 
@@ -20,7 +21,7 @@ The whole `hitobito/development` checkout is mounted at `/usr/src/app`:
 
 - `/usr/src/app/hitobito` — the core.
 - `/usr/src/app/hitobito_*` — the wagons in use.
-- `/usr/src/app/worktrees/<name>/hitobito*` — git worktrees, if any exist.
+- `/usr/src/app/worktrees/<name>/{hitobito*,development}` — git worktrees, if any exist.
 
 Each of those directories is an independent git repository. The rest of `/usr/src/app` is the
 development environment itself and is a third git repository.
@@ -53,6 +54,11 @@ The following services are reachable over the docker network:
 | Redis | `redis` | |
 | Mailcatcher | `mailcatcher` | SMTP on 1025, web UI on 1080 |
 
+## Git and GitHub
+
+If `gh auth status` says you are not logged in, or a push or `gh` call is refused, ask the user to
+run `bin/agent gh auth login` on the host, as described in `doc/ai-agents.md`.
+
 ## What you cannot do here
 
 - **Restart the application.** The long-running `rails`, `worker`, `assets_js` and `assets_css`
@@ -74,22 +80,27 @@ that wagon's specs. Once per directory:
     bin/rails db:test:prepare
     bundle exec rspec spec/models/person_spec.rb
 
-`db:test:prepare` builds the right schema either way — for a wagon that is the core schema plus
-that wagon's own migrations. The database name is derived from the working directory's path, so it
-is never the development database, and separate checkouts and worktrees each get their own. Running
-specs while the application is up, or in parallel with another worktree, is therefore safe.
+`db:test:prepare` loads the core schema into the test database and builds the assets of that
+directory's test composition; in a wagon, the first spec run then applies the wagon's migrations and
+seeds. The database name is derived from the working directory's path, so it is never the
+development database, and separate checkouts and worktrees each get their own. Running specs while
+the application is up, or in parallel with another worktree, is therefore safe.
 
 `bin/hit test <wagon>` on the host does the same in a throwaway container with a freshly created
 database. Ask the user for it when you want a guaranteed-clean schema; the two commands above are
 faster when you are already in here.
 
-Feature specs (`js: true`) need no separate preparation: assets are already built automatically
-during the `db:test:prepare` task. To rebuild them afterwards, run `bundle exec rake
-assets:build_for_test` — `assets:build` builds for the environment you are in, which is development.
+Feature specs (`js: true`) and view-rendering specs need no separate preparation: the assets are
+built during `db:test:prepare`. To rebuild only the assets, run `bundle exec rake
+assets:build_for_test` in the core or `bundle exec rake app:assets:build_for_test` in a wagon
+(`assets:build` without the suffix builds for the environment you are in, which is development).
+A failing asset build makes these commands exit non-zero.
 
-The core specs build into `app/assets/builds/core`, so they don't interfere with the running app.
-But when running the wagon specs, the build directory is shared with the running app, so rebuilding
-while wagon specs run can make them fail in confusing ways.
+The builds live in `hitobito/app/assets/builds/<composition>`: `core` for the core specs, the wagon
+names for a wagon's specs (e.g. `pfadi_de`), so they don't interfere with the running app, which
+uses the directory of the whole composition (e.g. `bdp-pfadi_de`). Only a wagon whose test
+composition is the running app's shares the directory with the running app; the test build then
+rewrites the same files and triggers a live reload, nothing worse.
 
 ## Checking a change in the running application
 
@@ -130,8 +141,9 @@ Bare `rubocop` also reports `Wagons/PatchedMethod`. For a quick single file, kee
 
 ## Worktrees
 
-Worktrees live in `/usr/src/app/worktrees/<name>/` and hold a checkout of the core *and* of every
-wagon, all on the same branch. You can create and remove them:
+Worktrees live in `/usr/src/app/worktrees/<name>/` and hold a checkout of the core, every wagon
+and this development repo, all on the same branch. **Only ever create and remove them with the
+script, never with `git worktree`** — git writes absolute paths, which break on the host:
 
     /usr/src/app/bin/worktree <name> [branch]   # create
     /usr/src/app/bin/worktree remove <name>     # remove, including the branch
@@ -139,13 +151,6 @@ wagon, all on the same branch. You can create and remove them:
 Work in one exactly as in the main checkout. The test databases are separate from the main
 checkout's, so specs run in parallel with them. Run `bin/rails db:test:prepare` once per worktree
 directory.
-
-Use the script rather than `git worktree add` directly. The host and this container see the
-checkout at different paths, so the absolute paths git writes are valid on only one side; the
-script rewrites them to relative ones, which keeps `git status`, `diff`, `log`, `commit`,
-`worktree list` and `worktree prune` correct for you *and* for the user's editor on the host.
-`git worktree remove` is the one command that rejects a relative path, which is why removal goes
-through the script too.
 
 The long-running `rails`, `assets_js`, `assets_css` and `worker` containers keep serving the main
 checkout, so a worktree is for editing, specs and rake tasks. `bin/worktree run <name> [port]`
